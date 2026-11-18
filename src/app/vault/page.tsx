@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useAuth } from '@/components/AuthGuard';
 import TableSkeleton from '@/components/common/TableSkeleton';
 import { CustomerDossierModal, NurseDetailsModal, FullscreenFileViewer } from './components';
+import { getCachedData, setCachedData } from '@/lib/appDataCache';
 
 // Module-level in-memory cache for instant navigation without loading spinner
 let vaultMemoryCache: {
@@ -28,9 +29,9 @@ export default function Vault() {
   const [loading, setLoading] = useState(!hasCache);
   const [error, setError] = useState('');
 
-  // Core Data initialized synchronously from memory cache if available
-  const [customers, setCustomers] = useState<any[]>(vaultMemoryCache?.customers || []);
-  const [services, setServices] = useState<any[]>(vaultMemoryCache?.services || []);
+  // Core Data initialized synchronously from memory cache or session cache if available
+  const [customers, setCustomers] = useState<any[]>(() => vaultMemoryCache?.customers || getCachedData('customers') || []);
+  const [services, setServices] = useState<any[]>(() => vaultMemoryCache?.services || getCachedData('services') || []);
   const [invoices, setInvoices] = useState<any[]>(vaultMemoryCache?.invoices || []);
   const [payments, setPayments] = useState<any[]>(vaultMemoryCache?.payments || []);
   const [missions, setMissions] = useState<any[]>(vaultMemoryCache?.missions || []);
@@ -133,7 +134,11 @@ export default function Vault() {
       const empData = empRes.data || [];
 
       setCustomers(cData);
-      setServices(sData);
+      const resolvedServices = sData.length > 0 ? sData : (getCachedData('services') || []);
+      setServices(resolvedServices);
+      if (sData.length > 0) {
+        setCachedData('services', sData);
+      }
       setInvoices(invData);
       setPayments(payData);
       setMissions(mData);
@@ -240,8 +245,16 @@ export default function Vault() {
         ? rawServices
         : (cust.service ? [cust.service] : []);
 
+      const allServices = services.length > 0 ? services : (getCachedData('services') || []);
       const custServicesList: string[] = custServiceIds
-        .map((id: string) => services.find(s => s.id === id)?.name)
+        .map((id: string) => {
+          const sObj = allServices.find((s: any) => s.id === id);
+          if (sObj?.name) return sObj.name;
+          if (typeof id === 'string' && (id.toLowerCase().includes('medical') || id.toLowerCase().includes('general'))) {
+            return id;
+          }
+          return null;
+        })
         .filter(Boolean);
 
       const serviceName = custServicesList.length > 0 ? custServicesList.join(', ') : 'Unassigned';
@@ -257,7 +270,7 @@ export default function Vault() {
 
       // Financial calculations
       const totalAmount = custInvoices.reduce((sum, inv) => sum + (Number(inv.total_amount) || 0), 0);
-      const totalAdvance = custInvoices.reduce((sum, inv) => sum + (Number(inv.advance_payment) || 0), 0);
+      const totalAdvance = custInvoices.reduce((sum, inv) => sum + (Number(inv.advance_payment || inv.advance_paid) || 0), 0);
       const totalBalance = custInvoices.reduce((sum, inv) => sum + (Number(inv.balance_amount) || 0), 0);
 
       // Overall Payment Status
